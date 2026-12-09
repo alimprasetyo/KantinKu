@@ -41,6 +41,7 @@ export interface OrderItem {
 export interface Order {
   id: number;
   orderCode: string;
+  accessToken?: string;
   customerName: string;
   customerPhone: string;
   notes?: string;
@@ -49,4 +50,29 @@ export interface Order {
   status: OrderStatus;
   createdAt: string;
   items: OrderItem[];
+}
+
+export interface AdminUser {
+  id: number;
+  name: string;
+  email: string;
+}
+
+export interface AdminLoginResponse {
+  token: string;
+  admin: AdminUser;
+}
+
+export interface AdminDashboardStats {
+  todayTotal: number;
+  pendingCount: number;
+  processingCount: number;
+  readyCount: number;
+  completedCount: number;
+  cancelledCount: number;
+}
+
+export interface AdminDashboardData {
+  stats: AdminDashboardStats;
+  recentOrders: Order[];
 }

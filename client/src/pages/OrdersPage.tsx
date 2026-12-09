@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ClipboardList,
@@ -18,6 +18,7 @@ import {
   extractApiErrorMessage,
   fetchOrderByIdApi,
   fetchOrdersApi,
+  verifyCustomerOrderAccessApi,
 } from '../services/api';
 import type { Order } from '../types';
 import { formatDate, formatRupiah } from '../utils/format';
@@ -49,17 +50,21 @@ function OrdersSkeleton() {
 }
 
 export function OrdersPage() {
-  const { savedOrderIds } = useOrders();
+  const { savedOrderTokens, registerOrderToken } = useOrders();
   const [orders, setOrders] = useState<Order[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
-  const loadOrders = useCallback(async () => {
-    const query = searchQuery.trim();
+  // Form lacak pesanan (butuh kode pesanan lengkap + nomor HP)
+  const [showLookup, setShowLookup] = useState(false);
+  const [lookupCode, setLookupCode] = useState('');
+  const [lookupPhone, setLookupPhone] = useState('');
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [isLookingUp, setIsLookingUp] = useState(false);
 
-    if (!query && savedOrderIds.length === 0) {
+  const loadOrders = useCallback(async () => {
+    if (savedOrderTokens.length === 0) {
       setOrders([]);
       setIsLoading(false);
       setError(null);
@@ -69,15 +74,7 @@ export function OrdersPage() {
     setIsLoading(true);
     setError(null);
     try {
-      let data: Order[];
-      if (query) {
-        const isOrderCode = query.toUpperCase().startsWith('KTK-');
-        data = await fetchOrdersApi(
-          isOrderCode ? { code: query } : { phone: query }
-        );
-      } else {
-        data = await fetchOrdersApi({ ids: savedOrderIds.join(',') });
-      }
+      const data = await fetchOrdersApi(savedOrderTokens);
       setOrders(data);
     } catch (err) {
       setError(
@@ -86,22 +83,54 @@ export function OrdersPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [savedOrderIds, searchQuery]);
+  }, [savedOrderTokens]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      loadOrders();
-    }, 250);
-    return () => clearTimeout(timer);
+    loadOrders();
   }, [loadOrders]);
 
   const handleOpenDetail = async (order: Order) => {
     setSelectedOrder(order);
+    if (!order.accessToken) return;
     try {
-      const freshOrder = await fetchOrderByIdApi(order.id);
+      const freshOrder = await fetchOrderByIdApi(order.id, order.accessToken);
       setSelectedOrder(freshOrder);
     } catch {
-      // Tetap tampilkan data pesanan yang sudah ada jika refresh gagal
+      // Pertahankan data pesanan yang sudah ada jika refresh gagal
+    }
+  };
+
+  const handleLookupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLookupError(null);
+
+    if (!lookupCode.trim() || !lookupPhone.trim()) {
+      setLookupError('Masukkan kode pesanan lengkap dan nomor HP Anda.');
+      return;
+    }
+
+    setIsLookingUp(true);
+    try {
+      const found = await verifyCustomerOrderAccessApi(
+        lookupCode.trim(),
+        lookupPhone.trim()
+      );
+      if (found.accessToken) {
+        registerOrderToken(found.accessToken);
+      }
+      setLookupCode('');
+      setLookupPhone('');
+      setShowLookup(false);
+      setSelectedOrder(found);
+    } catch (err) {
+      setLookupError(
+        extractApiErrorMessage(
+          err,
+          'Pesanan tidak ditemukan atau nomor HP tidak sesuai.'
+        )
+      );
+    } finally {
+      setIsLookingUp(false);
     }
   };
 
@@ -118,18 +147,15 @@ export function OrdersPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari no. HP atau kode KTK-..."
-              aria-label="Cari pesanan"
-              className="h-10 w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-sm text-secondary placeholder:text-gray-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
-
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowLookup((prev) => !prev)}
+            className="h-10"
+          >
+            <Search className="h-4 w-4" />
+            Lacak Pesanan
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -145,6 +171,57 @@ export function OrdersPage() {
           </Button>
         </div>
       </div>
+
+      {/* Form Lacak Pesanan dari Perangkat Lain */}
+      {showLookup && (
+        <form
+          onSubmit={handleLookupSubmit}
+          className="mt-5 rounded-2xl border border-border bg-surface p-5 shadow-sm"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-secondary">
+              Lacak Pesanan dari Perangkat Lain
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowLookup(false)}
+              className="text-gray-400 hover:text-secondary"
+              aria-label="Tutup form lacak"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-gray-500">
+            Masukkan kode pesanan lengkap dan nomor HP yang digunakan saat checkout.
+          </p>
+
+          {lookupError && (
+            <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 border border-red-200">
+              {lookupError}
+            </p>
+          )}
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <input
+              type="text"
+              value={lookupCode}
+              onChange={(e) => setLookupCode(e.target.value)}
+              placeholder="Kode (cth: KTK-20261209-1234)"
+              className="h-10 rounded-xl border border-border bg-white px-3.5 text-sm text-secondary placeholder:text-gray-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+            />
+            <input
+              type="tel"
+              value={lookupPhone}
+              onChange={(e) => setLookupPhone(e.target.value)}
+              placeholder="Nomor HP saat checkout"
+              className="h-10 rounded-xl border border-border bg-white px-3.5 text-sm text-secondary placeholder:text-gray-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+            />
+            <Button type="submit" size="md" disabled={isLookingUp}>
+              {isLookingUp ? 'Memeriksa...' : 'Cari Pesanan'}
+            </Button>
+          </div>
+        </form>
+      )}
 
       {error && (
         <div className="mt-6 flex flex-col items-center justify-center rounded-2xl border border-red-200 bg-red-50/70 px-6 py-12 text-center">
@@ -175,9 +252,8 @@ export function OrdersPage() {
             Belum Ada Pesanan
           </h2>
           <p className="mt-1 max-w-sm text-sm text-gray-500">
-            {searchQuery
-              ? 'Tidak ada pesanan yang cocok dengan nomor HP atau kode pesanan tersebut.'
-              : 'Anda belum membuat pesanan di perangkat ini. Yuk pesan makanan favoritmu atau cari dengan nomor HP!'}
+            Anda belum membuat pesanan di perangkat ini. Yuk pesan makanan
+            favoritmu atau gunakan tombol Lacak Pesanan!
           </p>
           <Link to="/" className="mt-5">
             <Button>Pesan Sekarang</Button>

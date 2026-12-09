@@ -10,19 +10,19 @@ interface SubmitOrderInput {
 }
 
 interface OrderContextType {
-  savedOrderIds: number[];
+  savedOrderTokens: string[];
   submitOrder: (input: SubmitOrderInput) => Promise<Order>;
-  registerOrderId: (orderId: number) => void;
+  registerOrderToken: (accessToken: string) => void;
 }
 
 const OrderContext = createContext<OrderContextType | undefined>(undefined);
-const ORDER_IDS_STORAGE_KEY = 'kantinku_order_ids_v1';
+const ORDER_TOKENS_STORAGE_KEY = 'kantinku_order_tokens_v1';
 
 export function OrderProvider({ children }: { children: React.ReactNode }) {
-  const [savedOrderIds, setSavedOrderIds] = useState<number[]>(() => {
+  const [savedOrderTokens, setSavedOrderTokens] = useState<string[]>(() => {
     try {
-      const saved = localStorage.getItem(ORDER_IDS_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as number[]) : [];
+      const saved = localStorage.getItem(ORDER_TOKENS_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as string[]) : [];
     } catch {
       return [];
     }
@@ -31,17 +31,18 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       localStorage.setItem(
-        ORDER_IDS_STORAGE_KEY,
-        JSON.stringify(savedOrderIds)
+        ORDER_TOKENS_STORAGE_KEY,
+        JSON.stringify(savedOrderTokens)
       );
     } catch {
       // Abaikan error localStorage
     }
-  }, [savedOrderIds]);
+  }, [savedOrderTokens]);
 
-  const registerOrderId = (orderId: number) => {
-    setSavedOrderIds((prev) =>
-      prev.includes(orderId) ? prev : [orderId, ...prev]
+  const registerOrderToken = (accessToken: string) => {
+    if (!accessToken) return;
+    setSavedOrderTokens((prev) =>
+      prev.includes(accessToken) ? prev : [accessToken, ...prev]
     );
   };
 
@@ -56,13 +57,15 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       })),
     });
 
-    registerOrderId(order.id);
+    if (order.accessToken) {
+      registerOrderToken(order.accessToken);
+    }
     return order;
   };
 
   return (
     <OrderContext.Provider
-      value={{ savedOrderIds, submitOrder, registerOrderId }}
+      value={{ savedOrderTokens, submitOrder, registerOrderToken }}
     >
       {children}
     </OrderContext.Provider>

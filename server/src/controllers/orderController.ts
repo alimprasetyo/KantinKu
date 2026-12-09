@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { Op } from 'sequelize';
 import { Order, OrderItem, Product, sequelize } from '../models';
@@ -14,10 +15,25 @@ function generateOrderCode(): string {
   return `KTK-${datePart}-${randomPart}`;
 }
 
-function formatOrderResponse(order: Order) {
+function generateOrderAccessToken(): string {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function formatOrderResponse(
+  order: Order,
+  includeAccessToken = false
+) {
   return {
     id: order.id,
     orderCode: order.orderCode,
+    ...(includeAccessToken ? { accessToken: order.accessToken } : {}),
     customerName: order.customerName,
     customerPhone: order.customerPhone,
     notes: order.notes ?? undefined,
@@ -50,7 +66,6 @@ export async function createOrder(
       items?: unknown;
     };
 
-    // Validasi input checkout
     const validationErrors: Record<string, string> = {};
 
     if (typeof customerName !== 'string' || customerName.trim().length < 2) {
@@ -72,7 +87,6 @@ export async function createOrder(
       throw new AppError(400, 'Data checkout tidak valid.', validationErrors);
     }
 
-    // Gabungkan item dengan productId yang sama dan validasi kuantitas
     const quantityByProduct = new Map<number, number>();
     for (const rawItem of items as CheckoutItemInput[]) {
       const productId = Number(rawItem?.productId);
@@ -98,7 +112,6 @@ export async function createOrder(
 
     const productIds = Array.from(quantityByProduct.keys());
 
-    // Eksekusi dalam database transaction
     const createdOrder = await sequelize.transaction(async (transaction) => {
       const products = await Product.findAll({
         where: { id: { [Op.in]: productIds } },
@@ -131,7 +144,6 @@ export async function createOrder(
           );
         }
 
-        // Hitung subtotal dan total murni di backend
         const unitPrice = product.price;
         const subtotal = unitPrice * quantity;
         calculatedTotal += subtotal;
@@ -148,6 +160,7 @@ export async function createOrder(
       const order = await Order.create(
         {
           orderCode: generateOrderCode(),
+          accessToken: generateOrderAccessToken(),
           customerName: (customerName as string).trim(),
           customerPhone: phoneStr,
           notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
@@ -181,45 +194,46 @@ export async function createOrder(
     res.status(201).json({
       success: true,
       message: 'Pesanan berhasil dibuat.',
-      data: createdOrder ? formatOrderResponse(createdOrder) : null,
+      data: createdOrder ? formatOrderResponse(createdOrder, true) : null,
     });
   } catch (error) {
     next(error);
   }
 }
 
+/**
+ * Mengambil pesanan milik customer hanya berdasarkan daftar accessToken yang valid.
+ * Tidak pernah mengembalikan seluruh data pesanan.
+ */
 export async function getOrders(
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   try {
-    const { ids, phone, code } = req.query;
-    const where: Record<string, unknown> = {};
+    const { tokens } = req.query;
 
-    if (typeof ids === 'string' && ids.trim() !== '') {
-      const parsedIds = ids
-        .split(',')
-        .map((s) => Number(s.trim()))
-        .filter((n) => Number.isInteger(n) && n > 0);
-
-      if (parsedIds.length === 0) {
-        res.json({ success: true, data: [] });
-        return;
-      }
-      where.id = { [Op.in]: parsedIds };
+    if (typeof tokens !== 'string' || tokens.trim() === '') {
+      throw new AppError(
+        403,
+        'Akses ditolak. Token akses pesanan diperlukan untuk melihat riwayat pesanan.'
+      );
     }
 
-    if (typeof phone === 'string' && phone.trim() !== '') {
-      where.customerPhone = { [Op.like]: `%${phone.trim()}%` };
-    }
+    const tokenList = tokens
+      .split(',')
+      .map((t) => t.trim())
+      .filter((t) => /^[a-f0-9]{48}$/i.test(t));
 
-    if (typeof code === 'string' && code.trim() !== '') {
-      where.orderCode = { [Op.like]: `%${code.trim()}%` };
+    if (tokenList.length === 0) {
+      res.json({ success: true, data: [] });
+      return;
     }
 
     const orders = await Order.findAll({
-      where,
+      where: {
+        accessToken: { [Op.in]: tokenList },
+      },
       include: [
         {
           model: OrderItem,
@@ -232,13 +246,16 @@ export async function getOrders(
 
     res.json({
       success: true,
-      data: orders.map(formatOrderResponse),
+      data: orders.map((o) => formatOrderResponse(o, true)),
     });
   } catch (error) {
     next(error);
   }
 }
 
+/**
+ * Mengambil detail satu pesanan customer dengan verifikasi accessToken.
+ */
 export async function getOrderById(
   req: Request,
   res: Response,
@@ -248,6 +265,21 @@ export async function getOrderById(
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       throw new AppError(400, 'ID pesanan tidak valid.');
+    }
+
+    const tokenFromQuery =
+      typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const tokenFromHeader =
+      typeof req.headers['x-order-token'] === 'string'
+        ? req.headers['x-order-token'].trim()
+        : '';
+    const token = tokenFromQuery || tokenFromHeader;
+
+    if (!token) {
+      throw new AppError(
+        403,
+        'Akses ditolak. Token akses pesanan tidak ditemukan.'
+      );
     }
 
     const order = await Order.findByPk(id, {
@@ -264,9 +296,73 @@ export async function getOrderById(
       throw new AppError(404, 'Pesanan tidak ditemukan.');
     }
 
+    if (!timingSafeMatch(order.accessToken, token)) {
+      throw new AppError(
+        403,
+        'Akses ditolak. Anda tidak memiliki izin melihat pesanan ini.'
+      );
+    }
+
     res.json({
       success: true,
-      data: formatOrderResponse(order),
+      data: formatOrderResponse(order, true),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Verifikasi kepemilikan pesanan dari perangkat lain menggunakan kecocokan persis
+ * kode pesanan DAN nomor HP pelanggan.
+ */
+export async function verifyCustomerOrderAccess(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { orderCode, customerPhone } = req.body as {
+      orderCode?: unknown;
+      customerPhone?: unknown;
+    };
+
+    const code =
+      typeof orderCode === 'string' ? orderCode.trim().toUpperCase() : '';
+    const phone =
+      typeof customerPhone === 'string' ? customerPhone.trim() : '';
+
+    if (!code || !phone) {
+      throw new AppError(
+        400,
+        'Kode pesanan lengkap dan nomor HP wajib diisi untuk melacak pesanan.'
+      );
+    }
+
+    const order = await Order.findOne({
+      where: {
+        orderCode: code,
+        customerPhone: phone,
+      },
+      include: [
+        {
+          model: OrderItem,
+          as: 'items',
+          include: [{ model: Product, as: 'product', attributes: ['imageUrl'] }],
+        },
+      ],
+    });
+
+    if (!order) {
+      throw new AppError(
+        404,
+        'Pesanan tidak ditemukan. Pastikan kode pesanan dan nomor HP sesuai.'
+      );
+    }
+
+    res.json({
+      success: true,
+      data: formatOrderResponse(order, true),
     });
   } catch (error) {
     next(error);

@@ -1,7 +1,10 @@
 import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
-import { ensureDatabaseExists } from './config/database';
+import {
+  ensureDatabaseExists,
+  ensureOrderAccessTokens,
+} from './config/database';
 import { sequelize } from './models';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler';
 import apiRoutes from './routes/api';
@@ -31,6 +34,7 @@ async function startServer(): Promise<void> {
     console.log('[Database] Koneksi MySQL berhasil.');
 
     await sequelize.sync();
+    await ensureOrderAccessTokens();
     console.log('[Database] Sinkronisasi tabel selesai.');
 
     await seedIfEmpty();

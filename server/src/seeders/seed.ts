@@ -1,5 +1,7 @@
+import 'dotenv/config';
 import { ensureDatabaseExists } from '../config/database';
-import { Category, Product, sequelize } from '../models';
+import { Admin, Category, Product, sequelize } from '../models';
+import { hashPassword } from '../utils/auth';
 
 const SEED_CATEGORIES = [
   { name: 'Makanan Berat', slug: 'makanan-berat' },
@@ -7,7 +9,35 @@ const SEED_CATEGORIES = [
   { name: 'Camilan', slug: 'camilan' },
 ];
 
+export async function seedAdminIfEmpty(): Promise<void> {
+  const existingAdminCount = await Admin.count();
+  if (existingAdminCount > 0) {
+    return;
+  }
+
+  const adminName = process.env.ADMIN_NAME?.trim() || 'Admin KantinKu';
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD;
+
+  if (!adminEmail || !adminPassword) {
+    console.warn(
+      '[Seeder] ADMIN_EMAIL atau ADMIN_PASSWORD belum diatur di .env. Akun admin tidak diinisialisasi.'
+    );
+    return;
+  }
+
+  await Admin.create({
+    name: adminName,
+    email: adminEmail,
+    passwordHash: hashPassword(adminPassword),
+  });
+
+  console.log(`[Seeder] Akun admin (${adminEmail}) berhasil diinisialisasi.`);
+}
+
 export async function seedIfEmpty(): Promise<void> {
+  await seedAdminIfEmpty();
+
   const existingCount = await Category.count();
   if (existingCount > 0) {
     return;

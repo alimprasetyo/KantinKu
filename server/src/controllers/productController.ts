@@ -3,7 +3,7 @@ import { Op } from 'sequelize';
 import { Category, Product } from '../models';
 import { AppError } from '../middlewares/errorHandler';
 
-function formatProductResponse(product: Product) {
+export function formatProductResponse(product: Product) {
   return {
     id: product.id,
     categoryId: product.categoryId,

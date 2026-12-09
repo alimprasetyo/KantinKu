@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import mysql from 'mysql2/promise';
 import { Sequelize } from 'sequelize';
@@ -43,3 +44,42 @@ export const sequelize = new Sequelize(DB_NAME, DB_USER, DB_PASSWORD, {
     idle: 10000,
   },
 });
+
+/**
+ * Memastikan kolom access_token tersedia dan terisi pada tabel orders yang sudah ada.
+ */
+export async function ensureOrderAccessTokens(): Promise<void> {
+  const [columns] = await sequelize.query(
+    `SHOW COLUMNS FROM \`orders\` LIKE 'access_token';`
+  );
+
+  if (!Array.isArray(columns) || columns.length === 0) {
+    await sequelize.query(
+      `ALTER TABLE \`orders\` ADD COLUMN \`access_token\` VARCHAR(64) NULL AFTER \`order_code\`;`
+    );
+  }
+
+  const [rows] = await sequelize.query(
+    `SELECT id FROM \`orders\` WHERE \`access_token\` IS NULL OR \`access_token\` = '';`
+  );
+
+  if (Array.isArray(rows)) {
+    for (const row of rows as Array<{ id: number }>) {
+      const token = crypto.randomBytes(24).toString('hex');
+      await sequelize.query(
+        `UPDATE \`orders\` SET \`access_token\` = :token WHERE id = :id;`,
+        { replacements: { token, id: row.id } }
+      );
+    }
+  }
+
+  const [indexes] = await sequelize.query(
+    `SHOW INDEX FROM \`orders\` WHERE Column_name = 'access_token';`
+  );
+
+  if (!Array.isArray(indexes) || indexes.length === 0) {
+    await sequelize.query(
+      `ALTER TABLE \`orders\` MODIFY COLUMN \`access_token\` VARCHAR(64) NOT NULL, ADD UNIQUE INDEX \`orders_access_token_unique\` (\`access_token\`);`
+    );
+  }
+}

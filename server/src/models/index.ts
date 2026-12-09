@@ -1,4 +1,5 @@
 import { sequelize } from '../config/database';
+import { Admin } from './Admin';
 import { Category } from './Category';
 import { Product } from './Product';
 import { Order } from './Order';
@@ -20,4 +21,4 @@ OrderItem.belongsTo(Order, { foreignKey: 'orderId', as: 'order' });
 Product.hasMany(OrderItem, { foreignKey: 'productId', as: 'orderItems' });
 OrderItem.belongsTo(Product, { foreignKey: 'productId', as: 'product' });
 
-export { sequelize, Category, Product, Order, OrderItem };
+export { sequelize, Admin, Category, Product, Order, OrderItem };

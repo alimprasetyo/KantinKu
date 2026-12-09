@@ -22,6 +22,7 @@ export class Order extends Model<
 > {
   declare id: CreationOptional<number>;
   declare orderCode: string;
+  declare accessToken: string;
   declare customerName: string;
   declare customerPhone: string;
   declare notes: CreationOptional<string | null>;
@@ -43,6 +44,11 @@ Order.init(
     },
     orderCode: {
       type: DataTypes.STRING(30),
+      allowNull: false,
+      unique: true,
+    },
+    accessToken: {
+      type: DataTypes.STRING(64),
       allowNull: false,
       unique: true,
     },
